@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from datetime import datetime
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from cortex_agents_framework import AppointmentReminderAgent
 
 API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")

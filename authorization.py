@@ -47,6 +47,8 @@ def validate_profile(profile: dict[str, Any]) -> list[str]:
         seen.add(action)
         if privilege.get("effect", "allow") not in ("allow", "deny"):
             errors.append(f"privileges[{index}].effect must be allow or deny")
+        if privilege.get("risk", "medium") not in ("low", "medium", "high"):
+            errors.append(f"privileges[{index}].risk must be low, medium, or high")
         if int(privilege.get("min_evidence_items", 0)) < 0:
             errors.append(f"privileges[{index}].min_evidence_items cannot be negative")
     return errors
