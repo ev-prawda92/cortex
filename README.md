@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/FastAPI-0.100+-green?logo=fastapi&logoColor=white" alt="FastAPI"/>
   <img src="https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white" alt="PostgreSQL"/>
   <img src="https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white" alt="Docker"/>
-  <img src="https://img.shields.io/badge/License-BSL_1.1-yellow" alt="Business Source License 1.1"/>
+  <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="Apache License 2.0"/>
   <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs Welcome"/>
 </p>
 
@@ -238,8 +238,10 @@ PRs are welcome. Please:
 
 ## License
 
-Business Source License 1.1, converting to Apache License 2.0 on the Change
-Date specified in [LICENSE](LICENSE).
+Cortex Core is licensed under the [Apache License 2.0](LICENSE). Code in
+[`ee/`](ee/) is licensed separately under [ee/LICENSE](ee/LICENSE).
+Earlier versions released under the Business Source License 1.1 remain
+available under those terms.
 
 ---
 
