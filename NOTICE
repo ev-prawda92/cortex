@@ -1,0 +1,9 @@
+Cortex
+Copyright 2026 Evan Prawda
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for files in the ee/ directory, which are licensed separately under
+the terms in ee/LICENSE.
+
+Versions of Cortex released before this change were licensed under the
+Business Source License 1.1 and remain available under those terms.
