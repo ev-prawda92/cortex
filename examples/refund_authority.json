@@ -1,0 +1,36 @@
+{
+  "status": "active",
+  "default_decision": "BLOCK",
+  "credentials": [
+    {"name": "payments-api", "status": "valid", "expires_at": "2027-12-31T00:00:00Z"}
+  ],
+  "privileges": [
+    {
+      "action": "lookup_order",
+      "effect": "allow",
+      "risk": "low",
+      "environments": ["production"],
+      "target_systems": ["orders"]
+    },
+    {
+      "action": "issue_refund",
+      "effect": "allow",
+      "risk": "high",
+      "environments": ["production"],
+      "target_systems": ["payments"],
+      "required_credentials": ["payments-api"],
+      "max_financial_impact": 50,
+      "max_actions_per_hour": 20,
+      "min_evidence_items": 1,
+      "required_evidence_types": ["order_record"],
+      "constraints": ["Refund to the original payment method only"]
+    },
+    {
+      "action": "close_account",
+      "effect": "deny"
+    }
+  ],
+  "metadata": {
+    "description": "Support agent: may look up orders freely, refund up to $50 with an order record, never close accounts."
+  }
+}

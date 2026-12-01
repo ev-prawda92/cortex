@@ -21,7 +21,7 @@ Your CORTEX control plane now has **5 live agents**:
 - Channel: Voice + SMS
 - Escalates to: Clinical team
 
-**Agent Runner**: `python3 no_show_agent.py`
+**Agent Runner**: `python3 examples/healthcare/no_show_agent.py`
 
 ---
 
@@ -37,7 +37,7 @@ Your CORTEX control plane now has **5 live agents**:
 - Channel: SMS
 - Escalates to: Scheduler
 
-**Agent Runner**: `python3 appointment_reminder_agent.py`
+**Agent Runner**: `python3 examples/healthcare/appointment_reminder_agent.py`
 
 ---
 
@@ -54,7 +54,7 @@ Your CORTEX control plane now has **5 live agents**:
 - Escalates to: Provider
 - Severity escalation: Moderate (some issues go to provider immediately)
 
-**Agent Runner**: `python3 lab_result_agent.py`
+**Agent Runner**: `python3 examples/healthcare/lab_result_agent.py`
 
 ---
 
@@ -71,7 +71,7 @@ Your CORTEX control plane now has **5 live agents**:
 - Escalates to: Payer
 - Severity escalation: Low (most things go through)
 
-**Agent Runner**: `python3 prior_auth_agent.py`
+**Agent Runner**: `python3 examples/healthcare/prior_auth_agent.py`
 
 ---
 
@@ -88,10 +88,10 @@ python3 cortex.py
 ### Run Agents Standalone (for testing)
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
-python3 no_show_agent.py
-python3 appointment_reminder_agent.py
-python3 lab_result_agent.py
-python3 prior_auth_agent.py
+python3 examples/healthcare/no_show_agent.py
+python3 examples/healthcare/appointment_reminder_agent.py
+python3 examples/healthcare/lab_result_agent.py
+python3 examples/healthcare/prior_auth_agent.py
 ```
 
 ---
@@ -99,10 +99,10 @@ python3 prior_auth_agent.py
 ## Files Changed
 
 ### New Agent Runners
-- `no_show_agent.py` - No-Show Outreach runner
-- `appointment_reminder_agent.py` - Appointment Reminder runner
-- `lab_result_agent.py` - Lab Result Notification runner
-- `prior_auth_agent.py` - Prior Authorization runner
+- `examples/healthcare/no_show_agent.py` - No-Show Outreach runner
+- `examples/healthcare/appointment_reminder_agent.py` - Appointment Reminder runner
+- `examples/healthcare/lab_result_agent.py` - Lab Result Notification runner
+- `examples/healthcare/prior_auth_agent.py` - Prior Authorization runner
 
 ### Updated
 - `cortex.py` - Agent registry now contains only 5 live agents (1 reference + 4 real)

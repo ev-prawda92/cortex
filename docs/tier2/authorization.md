@@ -22,7 +22,7 @@ granted explicitly per action.
 
 ## Authority profile
 
-See `examples/prior_auth_authority.json`. A profile includes credentials and
+See `examples/refund_authority.json` (general) or `examples/healthcare/prior_auth_authority.json` (healthcare). A profile includes credentials and
 action privileges. Each privilege can constrain environments, data scopes,
 target systems, required evidence, financial impact, throughput, and human
 review.
