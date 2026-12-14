@@ -602,6 +602,48 @@ class AuthorizationDecision(Base):
     )
 
 
+class AgentTrust(Base):
+    """Where an agent sits on the trust ladder (see trust.py).
+
+    No row means the agent is not enrolled and authorization behaves exactly
+    as it did before the ladder existed.
+    """
+    __tablename__ = "agent_trust"
+
+    id = Column(String(64), primary_key=True, default=gen_id)
+    agent_id = Column(String(64), ForeignKey("agents.id"), nullable=False, unique=True, index=True)
+    level = Column(Integer, default=0)              # 0 observe … 4 autonomous
+    max_level = Column(Integer, default=4)          # ceiling a human has set
+    auto_promote_max = Column(Integer, default=2)   # highest rung reached without sign-off
+    level_since = Column(DateTime(timezone=True), default=utcnow)
+    policy = Column(JSON, default=dict)             # per-agent overrides of trust.DEFAULT_POLICY
+    pending_promotion = Column(Integer, nullable=True)  # earned rung awaiting a human
+    updated_by = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    agent = relationship("Agent")
+
+
+class TrustEvent(Base):
+    """Immutable history of every move on the trust ladder, and why."""
+    __tablename__ = "trust_events"
+
+    id = Column(String(64), primary_key=True, default=gen_id)
+    agent_id = Column(String(64), ForeignKey("agents.id"), nullable=False, index=True)
+    from_level = Column(Integer, nullable=True)
+    to_level = Column(Integer, nullable=False)
+    kind = Column(String(32), default="")   # enrolled | promoted | demoted | set | earned
+    actor = Column(String(64), default="system")  # "system" or a user_id
+    reasons = Column(JSON, default=list)
+    metrics = Column(JSON, default=dict)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ix_trust_events_agent_time", "agent_id", "created_at"),
+    )
+
+
 # ═══════════════════════════════════════════════════════════════
 #  HELPER FUNCTIONS
 # ═══════════════════════════════════════════════════════════════

@@ -29,6 +29,10 @@
 
 Cortex is a **self-hosted agent operations platform** — register, configure, run, and monitor any AI agent from a single dashboard. It doesn't own your data or lock you into a provider. It controls access, enforces policy, and gives you a complete audit trail.
 
+Agents in Cortex **earn autonomy by proving reliability.** A new agent starts in Observe mode, where nothing it proposes is executed. It climbs the [trust ladder](docs/tier2/trust-ladder.md) as its run history shows it can be trusted, drops a rung the moment it misbehaves, and never goes past the ceiling a human sets. Every move is recorded with the evidence behind it.
+
+> Cortex answers the questions your team will be asked about every agent: *What can it do? Who allowed that? What did it actually do? Can we prove it?*
+
 **Cortex sits at layer 3** of the modern AI stack — the orchestration layer between your agents and the outside world:
 
 ```
@@ -50,7 +54,7 @@ Cortex is a **self-hosted agent operations platform** — register, configure, r
 ### Docker (recommended)
 
 ```bash
-git clone https://github.com/cortex-ai/cortex.git
+git clone https://github.com/ev-prawda92/cortex.git
 cd cortex
 docker compose up -d
 ```
@@ -92,6 +96,11 @@ python3 cortex.py
 - **Agent templates** — save, share, and clone agent configurations
 - **Multi-endpoint support** — embedded execution, REST proxy, webhook-triggered
 - **Import agents** from OpenAI Assistants, LangChain, or custom JSON
+
+### Trust & Authority
+- **Trust ladder** — five rungs from Observe to Autonomous; agents are promoted on evidence (runs, success rate, error rate, time, zero violations, no drift), demoted instantly when they misbehave, and capped by a human-set ceiling. [Docs](docs/tier2/trust-ladder.md)
+- **Consequence-aware authorization** — every action is checked against the agent's authority profile (environments, data scopes, target systems, credentials, dollar limits, rate limits, required evidence) and resolves to ALLOW, ALLOW_WITH_LIMITS, REQUEST_MORE_EVIDENCE, HUMAN_REVIEW, or BLOCK. [Docs](docs/tier2/authorization.md) · [Example policy](examples/refund_authority.json)
+- **Single-use approvals** — an approval is bound to the exact request it was granted for and cannot be replayed
 
 ### Enterprise
 - **Tamper-evident attestation** — hash-chained provenance records (SHA-256, linked `prev_hash`)
@@ -161,6 +170,16 @@ POST   /api/agents/:id/propose        # Propose a config change
 POST   /api/agents/:id/apply          # Apply an approved change
 POST   /api/agents/:id/control?action= # Start/stop an agent
 DELETE /api/agents/:id                # Delete an agent
+```
+
+### Trust & Authority
+```
+PUT    /api/agents/:id/authority      # Set the agent's authority profile
+POST   /api/agents/:id/authorize      # Check an action before taking it
+GET    /api/trust                     # Fleet view, incl. promotions awaiting sign-off
+GET    /api/agents/:id/trust          # Rung, progress to the next one, history
+PUT    /api/agents/:id/trust          # Enroll, or set level / ceiling / rules
+POST   /api/agents/:id/trust/evaluate # Apply any earned or forced move now
 ```
 
 ### Enterprise
@@ -240,6 +259,10 @@ PRs are welcome. Please:
 
 Business Source License 1.1, converting to Apache License 2.0 on the Change
 Date specified in [LICENSE](LICENSE).
+
+Cortex is moving to an **open-core** model: the core platform under Apache 2.0,
+with hosting and a small set of enterprise features offered commercially. See
+[docs/open-core.md](docs/open-core.md) for what goes where.
 
 ---
 

@@ -44,12 +44,13 @@ from db import (
     DataSource as DataSourceModel, Setting, AuditLog, OAuthState, ApiKey,
     Webhook, AgentTemplate, Notification, AgentRelease,
     Attestation, UserRole, ApprovalRequest, AgentAuthorityProfile,
-    AuthorizationDecision,
+    AuthorizationDecision, AgentTrust, TrustEvent,
     get_or_create_setting, set_setting, log_audit,
     SessionLocal,
 )
 import auth as auth_mod
 from authorization import evaluate as evaluate_authority, validate_profile
+import trust as trust_mod
 from runtime_config import load_runtime_config, validate_runtime_config
 from auth import (
     hash_password, verify_password, create_token, decode_token,
@@ -1117,7 +1118,8 @@ def _authorize_action(agent_id: str, action_request: dict, sess: dict = None,
             AgentAuthorityProfile.agent_id == agent_id,
             AgentAuthorityProfile.status == "active",
         ).first()
-        if not profile_row:
+        trust_row = db.query(AgentTrust).filter(AgentTrust.agent_id == agent_id).first()
+        if not profile_row and not trust_row:
             decision = "BLOCK" if RUNTIME.authz_fail_closed else "ALLOW"
             reason = ("No active authority profile; production policy fails closed"
                       if RUNTIME.authz_fail_closed
@@ -1152,10 +1154,25 @@ def _authorize_action(agent_id: str, action_request: dict, sess: dict = None,
                 else:
                     approval = None
                     approval_id = None
-        profile = dict(profile_row.profile or {})
-        profile.update({"status": profile_row.status,
-                        "default_decision": profile_row.default_decision})
-        result = evaluate_authority(profile, request_data)
+        privilege = None
+        if profile_row:
+            profile = dict(profile_row.profile or {})
+            profile.update({"status": profile_row.status,
+                            "default_decision": profile_row.default_decision})
+            result = evaluate_authority(profile, request_data)
+            privilege = next((p for p in profile.get("privileges", [])
+                              if p.get("action") == request_data["action"]), None)
+        else:
+            # Enrolled on the trust ladder but no authority profile yet: start
+            # from the runtime default, then let the ladder restrict it.
+            decision = "BLOCK" if RUNTIME.authz_fail_closed else "ALLOW"
+            reason = ("No active authority profile; production policy fails closed"
+                      if RUNTIME.authz_fail_closed
+                      else "No active authority profile; legacy compatibility mode")
+            result = {"decision": decision, "reasons": [reason], "obligations": []}
+        if trust_row:
+            result = trust_mod.apply_trust(trust_row.level, result, request_data,
+                                           privilege, trust_row.policy or {})
         if result["decision"] == "HUMAN_REVIEW" and create_approval and not approval:
             approval_context = {key: value for key, value in request_data.items()
                                 if key not in ("approval", "approval_id")}
@@ -1170,7 +1187,7 @@ def _authorize_action(agent_id: str, action_request: dict, sess: dict = None,
         canonical = json.dumps(request_data, sort_keys=True, separators=(",", ":"), default=str)
         row = AuthorizationDecision(
             id=gen_id(), request_id=request_data.get("request_id") or gen_id(),
-            agent_id=agent_id, profile_version=profile_row.version,
+            agent_id=agent_id, profile_version=profile_row.version if profile_row else 0,
             action=request_data["action"], target_system=request_data.get("target_system", ""),
             decision=result["decision"], reasons=result["reasons"],
             obligations=result["obligations"],
@@ -1178,7 +1195,9 @@ def _authorize_action(agent_id: str, action_request: dict, sess: dict = None,
         )
         db.add(row)
         db.commit()
-        result.update({"configured": True, "enforced": True, "decision_id": row.id,
+        enforced = bool(profile_row) or RUNTIME.authz_fail_closed or \
+            bool(result.get("trust", {}).get("changed_decision"))
+        result.update({"configured": bool(profile_row), "enforced": enforced, "decision_id": row.id,
                        "request_id": row.request_id, "profile_version": row.profile_version,
                        "approval_id": approval_id})
         return result
@@ -1299,6 +1318,267 @@ def list_authorization_decisions(agent_id: str, request: Request, limit: int = 5
         return {"decisions": [_decision_to_dict(row) for row in rows]}
     finally:
         db.close()
+
+
+# ─────────────────────────────────────────────── trust ladder
+# Agents earn autonomy by proving reliability. See trust.py for the rules.
+
+_VIOLATION_MARKERS = (
+    "explicitly prohibited", "No explicit privilege", "outside the privilege scope",
+    "exceeds the permitted limit", "Hourly action limit",
+)
+
+
+def _aware(dt):
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _trust_metrics(db, agent_id: str, since) -> dict:
+    """Evidence for the ladder, counted since the agent reached its level."""
+    since = _aware(since)
+    runs = db.query(RunModel).filter(RunModel.agent_id == agent_id).all()
+    counted = [r for r in runs
+               if r.outcome in ("COMPLETED", "ESCALATED", "ERROR")
+               and (since is None or (_aware(r.started_at) or utcnow()) >= since)]
+    decisions = db.query(AuthorizationDecision).filter(
+        AuthorizationDecision.agent_id == agent_id,
+        AuthorizationDecision.decision == "BLOCK",
+    ).all()
+    violations = sum(
+        1 for d in decisions
+        if (since is None or (_aware(d.created_at) or utcnow()) >= since)
+        and any(marker in reason for reason in (d.reasons or []) for marker in _VIOLATION_MARKERS)
+    )
+    fingerprint = _car_engine.fingerprint(agent_id)
+    drifting = (fingerprint.get("drift") or {}).get("direction") == "drifting"
+    return {
+        "runs": len(counted),
+        "successes": sum(1 for r in counted if r.outcome in ("COMPLETED", "ESCALATED")),
+        "errors": sum(1 for r in counted if r.outcome == "ERROR"),
+        "violations": violations,
+        "drifting": drifting,
+    }
+
+
+def _trust_state(row: AgentTrust) -> dict:
+    return {"level": row.level, "max_level": row.max_level,
+            "auto_promote_max": row.auto_promote_max,
+            "level_since": _aware(row.level_since), "policy": row.policy or {}}
+
+
+def _trust_to_dict(row: AgentTrust) -> dict:
+    return {
+        "agent_id": row.agent_id,
+        "current": trust_mod.level_info(row.level),
+        "max_level": trust_mod.level_info(row.max_level),
+        "auto_promote_max": trust_mod.level_info(row.auto_promote_max),
+        "pending_promotion": (trust_mod.level_info(row.pending_promotion)
+                              if row.pending_promotion is not None else None),
+        "level_since": row.level_since.isoformat() if row.level_since else None,
+        "policy": trust_mod.merged_policy(row.policy or {}),
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _record_trust_event(db, agent_id, from_level, to_level, kind, actor, reasons, metrics=None):
+    db.add(TrustEvent(id=gen_id(), agent_id=agent_id, from_level=from_level,
+                      to_level=to_level, kind=kind, actor=actor or "system",
+                      reasons=reasons or [], metrics=metrics or {}))
+
+
+def _evaluate_trust(agent_id: str, actor: str = "system") -> dict | None:
+    """Evaluate one enrolled agent and apply any automatic move."""
+    db = SessionLocal()
+    try:
+        row = db.query(AgentTrust).filter(AgentTrust.agent_id == agent_id).first()
+        if not row:
+            return None
+        agent = db.query(AgentModel).filter(AgentModel.id == agent_id).first()
+        agent_name = (agent.name if agent else "") or agent_id
+        metrics = _trust_metrics(db, agent_id, row.level_since)
+        movement = trust_mod.evaluate_movement(_trust_state(row), metrics)
+        movement["explanation"] = trust_mod.explain(movement, agent_name)
+        owner_id = agent.owner_id if agent else None
+        if movement["action"] in ("promote", "demote") and movement["automatic"]:
+            from_level = row.level
+            row.level = movement["to_level"]
+            row.level_since = utcnow()
+            row.pending_promotion = None
+            kind = "promoted" if movement["action"] == "promote" else "demoted"
+            _record_trust_event(db, agent_id, from_level, row.level, kind, actor,
+                                movement["reasons"], movement["metrics"])
+            db.commit()
+            log_audit(db, agent_id=agent_id, user_id=None, event=f"trust.{kind}",
+                      data={"from": from_level, "to": row.level, "reasons": movement["reasons"]})
+            if owner_id:
+                _create_notification(owner_id, agent_id, f"trust.{kind}",
+                                     f"{agent_name}: now {trust_mod.level_info(row.level)['name']}",
+                                     movement["explanation"])
+        elif movement["action"] == "promote" and movement["needs_human"]:
+            if row.pending_promotion != movement["to_level"]:
+                row.pending_promotion = movement["to_level"]
+                _record_trust_event(db, agent_id, row.level, movement["to_level"], "earned",
+                                    actor, movement["reasons"], movement["metrics"])
+                db.commit()
+                if owner_id:
+                    _create_notification(owner_id, agent_id, "trust.earned",
+                                         f"{agent_name} earned a promotion",
+                                         movement["explanation"])
+        movement["state"] = _trust_to_dict(row)
+        return movement
+    finally:
+        db.close()
+
+
+class TrustIn(BaseModel):
+    level: int | None = None
+    max_level: int | None = None
+    auto_promote_max: int | None = None
+    policy: dict | None = None
+    note: str = ""
+
+
+@app.get("/api/trust/ladder")
+def get_trust_ladder():
+    """The five rungs and the default rules for moving between them."""
+    return {"levels": trust_mod.ladder(), "default_policy": trust_mod.merged_policy()}
+
+
+@app.get("/api/trust")
+def list_trust(request: Request):
+    """Fleet view: every enrolled agent, its rung, and promotions awaiting sign-off."""
+    sess = _get_session(request)
+    if not sess:
+        raise HTTPException(401, "not authenticated")
+    db = SessionLocal()
+    try:
+        rows = db.query(AgentTrust).all()
+        agents = {a.id: a for a in db.query(AgentModel).filter(
+            AgentModel.id.in_([r.agent_id for r in rows])).all()} if rows else {}
+        items = []
+        for row in rows:
+            agent = agents.get(row.agent_id)
+            if not agent or agent.is_deleted:
+                continue
+            if not sess.get("is_admin") and agent.owner_id not in (None, sess["user_id"]):
+                continue
+            items.append({"agent_name": agent.name, **_trust_to_dict(row)})
+        by_level = {info["key"]: 0 for info in trust_mod.ladder()}
+        for item in items:
+            by_level[item["current"]["key"]] += 1
+        return {"agents": items, "by_level": by_level,
+                "awaiting_sign_off": [i for i in items if i["pending_promotion"]]}
+    finally:
+        db.close()
+
+
+@app.get("/api/agents/{agent_id}/trust")
+def get_agent_trust(agent_id: str, request: Request):
+    if not _get_session(request):
+        raise HTTPException(401, "not authenticated")
+    db = SessionLocal()
+    try:
+        row = db.query(AgentTrust).filter(AgentTrust.agent_id == agent_id).first()
+        if not row:
+            raise HTTPException(404, "agent is not enrolled on the trust ladder")
+        metrics = _trust_metrics(db, agent_id, row.level_since)
+        outlook = trust_mod.evaluate_movement(_trust_state(row), metrics)
+        events = db.query(TrustEvent).filter(TrustEvent.agent_id == agent_id) \
+            .order_by(TrustEvent.created_at.desc()).limit(25).all()
+        return {
+            **_trust_to_dict(row),
+            "outlook": outlook,
+            "history": [{
+                "from": e.from_level, "to": e.to_level, "kind": e.kind, "actor": e.actor,
+                "reasons": e.reasons or [],
+                "at": e.created_at.isoformat() if e.created_at else None,
+            } for e in events],
+        }
+    finally:
+        db.close()
+
+
+@app.put("/api/agents/{agent_id}/trust")
+def put_agent_trust(agent_id: str, body: TrustIn, request: Request):
+    """Enroll an agent or change its rung, ceiling, or rules.
+
+    Anyone who can operate the agent may move it *down*. Moving it up, raising
+    its ceiling, or loosening its rules takes an admin.
+    """
+    sess = _get_session(request)
+    if not sess:
+        raise HTTPException(401, "not authenticated")
+    role = _get_user_role(sess["user_id"], agent_id)
+    if role == "viewer":
+        raise HTTPException(403, "Viewers cannot change trust")
+    db = SessionLocal()
+    try:
+        agent = db.query(AgentModel).filter(AgentModel.id == agent_id).first()
+        if not agent or agent.is_deleted:
+            raise HTTPException(404, "agent not found")
+        row = db.query(AgentTrust).filter(AgentTrust.agent_id == agent_id).first()
+        enrolling = row is None
+        current = {"level": 0, "max_level": 4, "auto_promote_max": 2} if enrolling else \
+            {"level": row.level, "max_level": row.max_level, "auto_promote_max": row.auto_promote_max}
+        proposed = dict(current)
+        for field in ("level", "max_level", "auto_promote_max"):
+            value = getattr(body, field)
+            if value is not None:
+                proposed[field] = value
+        errors = trust_mod.validate_state(proposed)
+        if errors:
+            raise HTTPException(400, {"message": "Invalid trust settings", "errors": errors})
+        loosening = (
+            (not enrolling and proposed["level"] > current["level"])
+            or (enrolling and proposed["level"] > 0)
+            or proposed["max_level"] > current["max_level"]
+            or proposed["auto_promote_max"] > current["auto_promote_max"]
+            or body.policy is not None
+        )
+        if loosening and role != "admin":
+            raise HTTPException(403, "Only an admin can raise trust or change its rules")
+        if enrolling:
+            row = AgentTrust(id=gen_id(), agent_id=agent_id, level_since=utcnow())
+            db.add(row)
+        from_level = None if enrolling else row.level
+        row.max_level = proposed["max_level"]
+        row.auto_promote_max = proposed["auto_promote_max"]
+        if body.policy is not None:
+            row.policy = body.policy
+        row.updated_by = sess["user_id"]
+        if enrolling or proposed["level"] != current["level"]:
+            row.level = proposed["level"]
+            row.level_since = utcnow()
+            if row.pending_promotion is not None and row.pending_promotion <= row.level:
+                row.pending_promotion = None
+            kind = "enrolled" if enrolling else (
+                "promoted" if row.level > (from_level or 0) else "demoted")
+            reasons = [body.note] if body.note else (
+                ["Enrolled on the trust ladder"] if enrolling else ["Set by a person"])
+            _record_trust_event(db, agent_id, from_level, row.level, kind,
+                                sess["user_id"], reasons)
+        db.commit()
+        db.refresh(row)
+        log_audit(db, agent_id=agent_id, user_id=sess["user_id"], event="trust.updated",
+                  data={"level": row.level, "max_level": row.max_level,
+                        "auto_promote_max": row.auto_promote_max})
+        return {"ok": True, "trust": _trust_to_dict(row)}
+    finally:
+        db.close()
+
+
+@app.post("/api/agents/{agent_id}/trust/evaluate")
+def evaluate_agent_trust(agent_id: str, request: Request):
+    """Check the evidence now and apply any automatic move."""
+    sess = _get_session(request)
+    if not sess:
+        raise HTTPException(401, "not authenticated")
+    movement = _evaluate_trust(agent_id, actor=sess["user_id"])
+    if movement is None:
+        raise HTTPException(404, "agent is not enrolled on the trust ladder")
+    return movement
 
 
 class WebhookBody(BaseModel):
@@ -3073,6 +3353,13 @@ def _save_run_to_db(agent_id: str, rec: dict):
         })
     except Exception:
         pass  # CAR is best-effort; never block the run pipeline
+
+    # Re-check the agent's place on the trust ladder — demotions take effect
+    # on the very next action, not at the next review. Best-effort.
+    try:
+        _evaluate_trust(agent_id)
+    except Exception:
+        pass
 
     # Feed the observability engine (metrics, SLOs, logs, traces) — best-effort
     try:

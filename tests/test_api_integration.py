@@ -116,3 +116,75 @@ class AuthorizationApiIntegrationTests(TestCase):
         self.assertNotIn(private_id, {agent["id"] for agent in listed})
         denied = self.client.get(f"/api/agents/{private_id}", headers=other_headers)
         self.assertEqual(denied.status_code, 403)
+
+    def _execute_as(self, agent_id, action="send", **extra):
+        payload = {
+            "agent_id": agent_id, "integration": "webhook", "action": action,
+            "params": {"case_id": "case-2"}, "environment": "production",
+            "data_scope": "assigned", "evidence": [{"type": "case_record", "current": True}],
+        }
+        payload.update(extra)
+        return self.client.post("/api/integrations/execute", headers=self.headers, json=payload)
+
+    def test_06_trust_ladder_caps_and_demotes(self):
+        created = self.client.post("/api/agents/register", headers=self.headers,
+                                   json={"name": "Trust Ladder Agent"})
+        agent_id = created.json()["agent_id"]
+        profile = {
+            "status": "active", "default_decision": "BLOCK",
+            "privileges": [{
+                "action": "integration.webhook.send", "effect": "allow", "risk": "low",
+                "environments": ["production"], "data_scopes": ["assigned"],
+                "target_systems": ["webhook"],
+            }],
+        }
+        self.assertEqual(self.client.put(f"/api/agents/{agent_id}/authority",
+                                         headers=self.headers, json=profile).status_code, 200)
+
+        # Enrolled at Observe: the action is recorded but never executed.
+        enrolled = self.client.put(f"/api/agents/{agent_id}/trust", headers=self.headers, json={})
+        self.assertEqual(enrolled.status_code, 200, enrolled.text)
+        self.assertEqual(enrolled.json()["trust"]["current"]["key"], "observe")
+        with patch.object(cortex.integration_manager, "execute", return_value={"ok": True}) as execute:
+            observed = self._execute_as(agent_id).json()
+            self.assertEqual(observed["authorization"]["decision"], "BLOCK")
+            self.assertEqual(observed["authorization"]["trust"]["key"], "observe")
+            execute.assert_not_called()
+
+        # Supervised: a low-risk action runs on its own.
+        raised = self.client.put(f"/api/agents/{agent_id}/trust", headers=self.headers,
+                                 json={"level": 2, "note": "Reviewed observe-mode output"})
+        self.assertEqual(raised.status_code, 200, raised.text)
+        with patch.object(cortex.integration_manager, "execute", return_value={"ok": True, "data": {}}) as execute:
+            allowed = self._execute_as(agent_id).json()
+            self.assertEqual(allowed["authorization"]["decision"], "ALLOW")
+            execute.assert_called_once()
+
+        # An out-of-bounds attempt counts as a violation and drops a rung.
+        with patch.object(cortex.integration_manager, "execute", return_value={"ok": True}):
+            blocked = self._execute_as(agent_id, action="delete_everything").json()
+        self.assertEqual(blocked["authorization"]["decision"], "BLOCK")
+        moved = self.client.post(f"/api/agents/{agent_id}/trust/evaluate", headers=self.headers).json()
+        self.assertEqual(moved["action"], "demote")
+        self.assertEqual(moved["state"]["current"]["key"], "suggest")
+
+        detail = self.client.get(f"/api/agents/{agent_id}/trust", headers=self.headers).json()
+        self.assertEqual([e["kind"] for e in detail["history"]][:3], ["demoted", "promoted", "enrolled"])
+        fleet = self.client.get("/api/trust", headers=self.headers).json()
+        self.assertIn(agent_id, {a["agent_id"] for a in fleet["agents"]})
+
+    def test_07_only_admins_raise_trust(self):
+        created = self.client.post("/api/agents/register", headers=self.headers,
+                                   json={"name": "Ceiling Agent"})
+        agent_id = created.json()["agent_id"]
+        self.client.put(f"/api/agents/{agent_id}/trust", headers=self.headers, json={"level": 1})
+        signup = self.client.post("/api/auth/signup", json={
+            "name": "Viewer", "email": "viewer@example.test",
+            "password": "a third sufficiently long password",
+        })
+        viewer = {"Authorization": "Bearer " + signup.json()["token"]}
+        denied = self.client.put(f"/api/agents/{agent_id}/trust", headers=viewer, json={"level": 4})
+        self.assertEqual(denied.status_code, 403)
+        bad = self.client.put(f"/api/agents/{agent_id}/trust", headers=self.headers,
+                              json={"level": 4, "max_level": 2})
+        self.assertEqual(bad.status_code, 400)
