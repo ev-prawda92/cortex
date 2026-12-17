@@ -33,12 +33,13 @@ input[type=text],input[type=search],textarea,select{border:1px solid #dce3de;bor
   <nav aria-label="Primary navigation" id="nav">
     <button class="active" data-view="overview">Overview</button>
     <button data-view="memories">Memory</button>
+    <button data-view="snapshots">Snapshots</button>
     <button data-view="learning">Learning</button>
     <button data-view="datasets">Datasets</button>
     <button data-view="usage">Usage</button>
     <button data-view="api">API & SDK</button>
   </nav>
-  <div class="side-note">EXPERIENCE V1 · DEVELOPER PREVIEW<br>Capture knowledge. Review evidence. Improve deliberately.<br><br><a href="/">← Agent Ops Hub</a></div>
+  <div class="side-note">CORTEX MEMORY · DEVELOPER PREVIEW<br>Preserve knowledge. Version changes. Restore safely.<br><br><a href="/">← Legacy Agent Ops Hub</a></div>
 </aside>
 <main>
 <div class="top">
@@ -55,7 +56,8 @@ const BASE="/api/v1/experience";
 const state={view:"overview",summary:{},agents:[],memories:[],usage:[],dataset:{},selectedAgent:"",query:""};
 const descriptions={
  overview:["Give your agents a memory.","Capture experience, verify what works, and prepare portable agent knowledge."],
- memories:["Experience library.","Create, search, and review agent knowledge deliberately."],
+ memories:["Experience library.","Create, search, review, and version agent knowledge deliberately."],
+ snapshots:["Memory snapshots.","Create named restore points and safely recover earlier knowledge."],
  learning:["Did that change help?","Compare completed agent runs across configuration versions. Numbers alone are not proof of correctness."],
  datasets:["Own your training data.","Export only human-verified, explicitly approved memories."],
  usage:["Know what you use.","Transparent diagnostic counters now; no charges in the v1 preview."],
@@ -71,7 +73,7 @@ function section(title){const x=el("section","panel");x.appendChild(el("h2",null
 function button(text,fn,cls){const x=el("button","btn "+(cls||""),text);x.type="button";x.addEventListener("click",fn);return x;}
 function metric(label,value,note){const card=el("div","card");card.append(el("div","muted small",label),el("div","metric",String(value)),el("div","muted small",note));return card;}
 function render(){const desc=descriptions[state.view];qs("page-title").textContent=desc[0];qs("page-desc").textContent=desc[1];const root=qs("view");root.replaceChildren();({
-overview:renderOverview,memories:renderMemories,learning:renderLearning,
+overview:renderOverview,memories:renderMemories,snapshots:renderSnapshots,learning:renderLearning,
 datasets:renderDatasets,usage:renderUsage,api:renderApi})[state.view](root);}
 function renderOverview(root){
  const m=el("div","metrics");m.append(metric("Saved memories",state.summary.memory_count||0,"Owned by your workspace"),metric("Verified memories",state.summary.verified_count||0,"Human reviewed"),metric("Training-eligible",state.summary.training_eligible||0,"Explicit opt-in"),metric("Run feedback",state.summary.feedback_count||0,"Human ratings"));root.append(m);
@@ -88,11 +90,43 @@ function memoryCard(memory,compact){
  const tags=el("div");(memory.tags||[]).forEach(t=>tags.appendChild(el("span","tag",t)));x.append(tags);
  if(!compact){const actions=el("div","actions");
  actions.append(button("Edit",()=>editMemory(memory,x),"alt"));
+ actions.append(button("History",()=>showMemoryHistory(memory,x),"alt"));
  if(memory.status!=="verified")actions.append(button("Verify",()=>verifyMemory(memory),"alt"));
  else actions.append(el("span","small muted","Verified: "+memory.verification_note));
  if(memory.training_opt_in)actions.append(el("span","tag verified","Training opt-in"));
  actions.append(button("Delete",()=>deleteMemory(memory),"ghost"));x.append(actions);}
  return x;
+}
+async function showMemoryHistory(memory,container){
+ container.replaceChildren(el("div","status","Loading memory history…"));
+ try{
+  const data=await api("/memories/"+encodeURIComponent(memory.id)+"/history");
+  container.replaceChildren();
+  const heading=el("div","row");
+  heading.append(el("h3",null,"Version history · "+memory.title),button("Back to memories",()=>render(),"alt"));
+  container.append(heading);
+  container.append(el("p","muted small","Restoring a version creates a new revision and resets verification and training consent. Existing versions remain available."));
+  if(!data.versions.length)container.append(el("div","empty","No version history yet. The next edit or review will capture a baseline."));
+  for(const rev of data.versions){
+   const item=el("div","memory");
+   item.append(el("div","memory-title","v"+rev.version+" · "+rev.action+" · "+(rev.created_at||"").slice(0,16)),
+               el("div","muted small",rev.state.title+" · "+rev.state.kind+" · "+rev.state.status));
+   item.append(el("div","memory-content",rev.state.content));
+   const actions=el("div","actions");
+   actions.append(button("Restore v"+rev.version,async()=>{
+    if(!window.confirm("Restore v"+rev.version+" of this memory? It will return to draft and must be verified again."))return;
+    try{
+     await api("/memories/"+encodeURIComponent(memory.id)+"/restore",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({version:rev.version,confirm:true})
+     });
+     toast("Version restored as a new draft revision.");
+     await refresh();
+    }catch(e){toast(e.message,true);}
+   },"alt"));
+   item.append(actions);container.append(item);
+  }
+ }catch(e){container.replaceChildren(el("div","hint",e.message),button("Back",()=>render(),"alt"));}
 }
 function editMemory(memory,container){
  container.replaceChildren();
@@ -166,6 +200,50 @@ function renderLearning(root){
  loadLearning();
  const next=section("What comes next");next.append(el("p","muted","The next milestone adds curated held-out task datasets and direct skill effectiveness experiments. This release reports operational signals only; it does not claim statistical significance."));root.append(next);
 }
+async function renderSnapshots(root){
+ const top=section("Named memory snapshots");
+ top.append(el("p","muted small","Snapshot the current state of up to 200 memories. Snapshots are stored in the same database, not encrypted offsite backups. Restores never delete newer memories."));
+ const controls=el("div","actions");
+ controls.append(button("Create snapshot",async()=>{
+  const name=window.prompt("Snapshot label","Before next memory release");
+  if(name===null)return;
+  if(name.trim().length<2){toast("Use a label of at least 2 characters.",true);return;}
+  try{
+   const snap=await api("/snapshots",{
+    method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({label:name.trim()})
+   });
+   toast("Snapshot saved: "+snap.label+" ("+snap.memory_count+" memories).");
+   render();
+  }catch(e){toast(e.message,true);}
+ }));
+ top.append(controls);root.append(top);
+ const panel=section("Restore points");
+ const contents=el("div","status","Loading snapshots…");
+ panel.append(contents);root.append(panel);
+ try{
+  const results=await api("/snapshots");
+  if(state.view!=="snapshots")return;
+  contents.replaceChildren();
+  if(!results.data.length){contents.append(el("div","empty","No snapshots yet. Create one before changing agent memory."));return;}
+  for(const snap of results.data){
+   const item=el("div","memory"),header=el("div","row"),info=el("div");
+   info.append(el("div","memory-title",snap.label),el("div","muted small",snap.memory_count+" memories · "+(snap.created_at||"").slice(0,16)));
+   header.append(info,button("Restore snapshot",async()=>{
+    if(!window.confirm("Restore \""+snap.label+"\"? Changed memories will become unverified drafts. Memories added later are kept."))return;
+    try{
+     const result=await api("/snapshots/"+encodeURIComponent(snap.id)+"/restore",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({confirm:true})
+     });
+     toast("Restored "+result.restored+" memories. Newer memories were retained.");
+     await refresh();
+    }catch(e){toast(e.message,true);}
+   },"alt"));
+   item.append(header);contents.append(item);
+  }
+ }catch(e){contents.replaceChildren(el("div","hint",e.message));}
+}
 function renderDatasets(root){
  const p=section("Curated training examples"),count=el("div","metric",String(state.dataset.eligible||0));p.append(el("p","muted","Memories explicitly marked as training-eligible and verified by a human."),count,el("div","muted small","Approved JSONL records"));
  p.append(el("div","divider"));p.append(el("div","hint","Export is an explicit download. No data is sent to model providers or used to train a model automatically."));
@@ -179,7 +257,7 @@ function renderUsage(root){
 function renderApi(root){
  const p=section("The first API request");p.append(el("p","muted","Generate an API key in the existing Cortex account controls. Select the experience:read, experience:write and (only if needed) experience:export scopes."));p.append(el("pre","code","curl -X POST http://localhost:3000/api/v1/experience/memories \\\n  -H 'Authorization: Bearer ctx_YOUR_API_KEY' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Idempotency-Key: first-memory' \\\n  -d '{\"title\":\"Prefer typed APIs\",\"kind\":\"preference\",\"content\":\"Use typed FastAPI request models.\"}'"));
  p.append(el("p","muted small","The current v1 uses REST and the existing Cortex authentication system. SDK wrappers and automated learning are on the roadmap."));root.append(p);
- const refs=section("Resources");["GET /summary · overview metrics","GET /memories · lexical search","POST /memories · save draft experience","PATCH /memories/{id} · human verification","POST /feedback · rate a recorded run","GET /agents/{id}/performance · compare versions","GET /datasets/preview · training eligibility","GET /datasets/export · approved JSONL","GET /usage · informational meter"].forEach(x=>refs.append(el("div","memory small",x)));root.append(refs);
+ const refs=section("Resources");["GET /summary · overview metrics","GET /memories · lexical search","POST /memories · save draft experience","PATCH /memories/{id} · human verification","POST /feedback · rate a recorded run","GET /agents/{id}/performance · compare versions","GET /datasets/preview · training eligibility","GET /datasets/export · approved JSONL","GET /memories/{id}/history · revision timeline","POST /memories/{id}/restore · explicit rollback","GET /snapshots · restore points","POST /snapshots · create restore point","POST /snapshots/{id}/restore · restore memory state","GET /usage · informational meter"].forEach(x=>refs.append(el("div","memory small",x)));root.append(refs);
 }
 refresh();
 </script>
