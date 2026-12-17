@@ -53,6 +53,8 @@ Restore a saved snapshot:
 
 The existing provider-neutral CortexExperienceClient now includes:
 
+    from cortex_experience_client import CortexExperienceClient
+
     cx = CortexExperienceClient()
     versions = cx.memory_history("MEMORY_ID")
     cx.create_snapshot("Before migration")
