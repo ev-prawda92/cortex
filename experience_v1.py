@@ -430,6 +430,7 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
     install_memory_history(
         router, identity=identity, record_usage=record_usage,
         check_agent=check_agent, memory_model=ExperienceMemory,
+        session_factory=SessionLocal,
     )
     app.include_router(router)
 
