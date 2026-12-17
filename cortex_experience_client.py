@@ -156,6 +156,35 @@ class CortexExperienceClient:
             payload={"title": title, "content": content, "kind": kind, "tags": tags},
         )
 
+    def memory_history(self, memory_id: str) -> dict:
+        return self._request(
+            "GET", f"/memories/{quote(memory_id, safe='')}/history"
+        )
+
+    def restore_memory(self, memory_id: str, version: int, *, confirm=False) -> dict:
+        if not confirm or not isinstance(version, int) or version < 1:
+            raise CortexConnectionError("Memory rollback requires explicit confirmation and a valid version.")
+        return self._request(
+            "POST", f"/memories/{quote(memory_id, safe='')}/restore",
+            payload={"version": version, "confirm": True},
+        )
+
+    def list_snapshots(self) -> dict:
+        return self._request("GET", "/snapshots")
+
+    def create_snapshot(self, label: str) -> dict:
+        if len(label.strip()) < 2:
+            raise CortexConnectionError("Snapshot label must contain at least two characters.")
+        return self._request("POST", "/snapshots", payload={"label": label.strip()})
+
+    def restore_snapshot(self, snapshot_id: str, *, confirm=False) -> dict:
+        if not confirm:
+            raise CortexConnectionError("Snapshot restore requires explicit confirmation.")
+        return self._request(
+            "POST", f"/snapshots/{quote(snapshot_id, safe='')}/restore",
+            payload={"confirm": True},
+        )
+
     def performance(self, agent_id: str) -> dict:
         return self._request(
             "GET", f"/agents/{quote(agent_id, safe='')}/performance"

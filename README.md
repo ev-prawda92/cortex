@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/CORTEX-Agent_Ops_Hub-f97316?style=for-the-badge&labelColor=1a1208" alt="Cortex"/>
+  <img src="https://img.shields.io/badge/CORTEX-Agent_Memory-227463?style=for-the-badge&labelColor=172622" alt="Cortex"/>
 </p>
 
 <h1 align="center">CORTEX</h1>
-<p align="center"><strong>The control plane that safely connects AI agents to the real world.</strong></p>
+<p align="center"><strong>Portable, versioned memory infrastructure for AI agents.</strong></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.12-blue?logo=python&logoColor=white" alt="Python 3.12"/>
@@ -25,13 +25,15 @@
 
 ---
 
-## Cortex Experience × Claude Code — developer preview
+## Cortex Memory API — developer preview
 
 Bring **verified, portable agent memory into Claude Code** with a /cortex skill and an MCP server. It uses the same Cortex Experience API and database as the existing web console.
 
+**Memory Foundations v1** adds owner-scoped revision history, explicit rollback and named snapshots. Read the [Memory Foundations API and restore guide](docs/MEMORY_FOUNDATIONS.md). Snapshots are local logical restore points—not encrypted offsite backups. The older agent operations features remain available as legacy tooling; our new product focus is the Memory API and developer experience.
+
 **Get running (from your Cortex checkout):**
 
-    git switch feat/experience-v1
+    git switch feat/memory-foundations-v1
     source .venv/bin/activate
     python -m pip install -r requirements-mcp.txt
 

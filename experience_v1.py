@@ -20,6 +20,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func, or_
 
 from db import Base, SessionLocal, Agent, Run, utcnow
+from experience_history import (
+    append_revision, ensure_baseline, purge_memory_history,
+    install_memory_history,
+)
 
 
 class ExperienceMemory(Base):
@@ -240,6 +244,7 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
                 tags=tags, status="draft", training_opt_in=body.training_opt_in,
                 idempotency_key=key, request_hash=digest if key else None)
             db.add(memory)
+            append_revision(db, memory, "create")
             record_usage(db, sess["user_id"], "memory.create")
             try:
                 db.commit()
@@ -304,6 +309,7 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
             if (memory.title, memory.content, memory.kind, memory.tags or []) == (
                     title, content, body.kind, tags):
                 return memory_out(memory)
+            ensure_baseline(db, memory)
             memory.title = title
             memory.content = content
             memory.kind = body.kind
@@ -312,6 +318,7 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
             memory.status = "draft"
             memory.verification_note = ""
             memory.training_opt_in = False
+            append_revision(db, memory, "edit")
             record_usage(db, sess["user_id"], "memory.edit")
             db.commit()
             db.refresh(memory)
@@ -328,10 +335,12 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
                 ExperienceMemory.owner_id == sess["user_id"]).first()
             if not memory:
                 raise HTTPException(404, "Memory not found")
+            ensure_baseline(db, memory)
             memory.status = body.status
             memory.verification_note = body.verification_note.strip() if body.status == "verified" else ""
             if body.training_opt_in is not None:
                 memory.training_opt_in = body.training_opt_in
+            append_revision(db, memory, "review")
             record_usage(db, sess["user_id"], "memory.review")
             db.commit()
             db.refresh(memory)
@@ -346,6 +355,7 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
                 ExperienceMemory.owner_id == sess["user_id"]).first()
             if not memory:
                 raise HTTPException(404, "Memory not found")
+            purge_memory_history(db, memory)
             db.delete(memory)
             record_usage(db, sess["user_id"], "memory.delete")
             db.commit()
@@ -417,6 +427,11 @@ def install_experience(app, session_for_request, scope_allowed, agent_access_all
                     "units": [{"operation": name, "count": int(count)} for name, count in rows],
                     "note": "Diagnostic usage counters, not an invoicing or revenue-grade meter."}
 
+    install_memory_history(
+        router, identity=identity, record_usage=record_usage,
+        check_agent=check_agent, memory_model=ExperienceMemory,
+        session_factory=SessionLocal,
+    )
     app.include_router(router)
 
     @app.get("/experience", response_class=HTMLResponse, include_in_schema=False)

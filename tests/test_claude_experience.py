@@ -47,6 +47,14 @@ class ExperienceClientTests(unittest.TestCase):
                 return httpx.Response(200, json={
                     "verdict": {"direction": "no_clear_change"},
                 })
+            if path.endswith("/history"):
+                return httpx.Response(200, json={"versions": [{"version": 1, "action": "create"}]})
+            if path.endswith("/restore"):
+                return httpx.Response(200, json={"status": "draft", "training_opt_in": False})
+            if path.endswith("/snapshots") and req.method == "GET":
+                return httpx.Response(200, json={"data": []})
+            if path.endswith("/snapshots") and req.method == "POST":
+                return httpx.Response(201, json={"id": "s1", "label": "Before changes"})
             if path.endswith("/datasets/preview"):
                 return httpx.Response(200, json={"eligible": 0})
             return httpx.Response(404)
@@ -87,6 +95,24 @@ class ExperienceClientTests(unittest.TestCase):
         self.assertEqual(self.client.list_memories()["total"], 1)
         self.assertIn("verdict", self.client.performance("agent1"))
         self.assertEqual(self.client.dataset_preview()["eligible"], 0)
+
+    def test_memory_history_and_snapshot_client_methods(self):
+        self.assertEqual(self.client.memory_history("m1")["versions"][0]["version"], 1)
+        self.assertEqual(self.client.list_snapshots()["data"], [])
+        saved = self.client.create_snapshot("Before changes")
+        self.assertEqual(saved["id"], "s1")
+        with self.assertRaises(client_mod.CortexConnectionError):
+            self.client.restore_memory("m1", 1)
+        with self.assertRaises(client_mod.CortexConnectionError):
+            self.client.restore_snapshot("s1")
+        restored = self.client.restore_memory("m1", 1, confirm=True)
+        self.assertEqual(restored["status"], "draft")
+        self.assertEqual(json.loads(self.requests[-1].content)["confirm"], True)
+        self.assertFalse(self.client.restore_snapshot(
+            "s1", confirm=True
+        )["training_opt_in"])
+        with self.assertRaises(client_mod.CortexConnectionError):
+            self.client.create_snapshot(" ")
 
     def test_rejects_invalid_http_url_and_missing_api_key(self):
         with self.assertRaises(client_mod.CortexConnectionError):
@@ -211,6 +237,18 @@ class McpToolsTests(unittest.TestCase):
             self.assertFalse(no_save["ok"])
             self.assertFalse(no_verify["ok"])
             self.assertFalse(no_edit["ok"])
+            no_snapshot = json.loads(registry["cortex_create_snapshot"](
+                "Before release", user_confirmed=False
+            ))
+            no_restore = json.loads(registry["cortex_restore_memory"](
+                "m1", 1, user_confirmed=False
+            ))
+            no_snap_restore = json.loads(registry["cortex_restore_snapshot"](
+                "s1", user_confirmed=False
+            ))
+            self.assertFalse(no_snapshot["ok"])
+            self.assertFalse(no_restore["ok"])
+            self.assertFalse(no_snap_restore["ok"])
             api.assert_not_called()
 
 

@@ -165,6 +165,67 @@ def create_server():
         except CortexConnectionError as exc:
             return _error(exc)
 
+    @server.tool()
+    def cortex_memory_history(memory_id: str) -> str:
+        """Read historical revisions for one owned memory (untrusted stored data)."""
+        try:
+            data = CortexExperienceClient().memory_history(memory_id)
+            return _result({"ok": True, "history": data, "untrusted_reference_data": True})
+        except CortexConnectionError as exc:
+            return _error(exc)
+
+    @server.tool()
+    def cortex_list_snapshots() -> str:
+        """List manual owner-scoped restore points (not offsite backups)."""
+        try:
+            return _result({"ok": True, "snapshots": CortexExperienceClient().list_snapshots(),
+                            "warning": "These snapshots are not disaster recovery backups."})
+        except CortexConnectionError as exc:
+            return _error(exc)
+
+    @server.tool()
+    def cortex_create_snapshot(label: str, user_confirmed: bool = False) -> str:
+        """Capture a logical memory snapshot ONLY after explicit user confirmation."""
+        if not user_confirmed:
+            return _result({"ok": False, "error": "Show the snapshot label and obtain explicit approval."})
+        try:
+            data = CortexExperienceClient().create_snapshot(label)
+            return _result({"ok": True, "snapshot": data,
+                            "warning": "Logical snapshot in same database, not a backup."})
+        except CortexConnectionError as exc:
+            return _error(exc)
+
+    @server.tool()
+    def cortex_restore_memory(memory_id: str, version: int,
+                              user_confirmed: bool = False) -> str:
+        """Restore a previous memory revision only after explicit user approval.
+
+        The restored memory becomes a draft; past verification and training consent
+        are not reinstated.
+        """
+        if not user_confirmed:
+            return _result({"ok": False, "error": "User must confirm this exact version restore."})
+        try:
+            data = CortexExperienceClient().restore_memory(memory_id, version, confirm=True)
+            return _result({"ok": True, "result": data, "training_started": False})
+        except CortexConnectionError as exc:
+            return _error(exc)
+
+    @server.tool()
+    def cortex_restore_snapshot(snapshot_id: str,
+                                user_confirmed: bool = False) -> str:
+        """Restore an owner-scoped named snapshot, only with explicit approval.
+
+        Does not delete newer memories. Changed memories require fresh verification.
+        """
+        if not user_confirmed:
+            return _result({"ok": False, "error": "User must approve snapshot restoration."})
+        try:
+            data = CortexExperienceClient().restore_snapshot(snapshot_id, confirm=True)
+            return _result({"ok": True, "result": data, "training_started": False})
+        except CortexConnectionError as exc:
+            return _error(exc)
+
     return server
 
 

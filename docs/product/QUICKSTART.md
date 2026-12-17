@@ -68,6 +68,12 @@ Performance:
 
 The FastAPI-generated OpenAPI explorer is at http://localhost:3000/docs. The new routes use the /api/v1/experience prefix.
 
+## Memory versioning and snapshots (new on feat/memory-foundations-v1)
+
+Open the Experience console's **Memory** section and select **History** to inspect revisions or restore an earlier version. Use **Snapshots** in the sidebar to create and restore account-level checkpoints. A restored memory is a draft requiring new verification; training export consent is reset.
+
+See [Memory Foundations API and limits](../MEMORY_FOUNDATIONS.md) for the full contract. These snapshots are logical copies in the same database, **not offsite disaster-recovery backups**.
+
 ## API contract in this preview
 
 | Method | Path | Scope |
@@ -84,6 +90,11 @@ The FastAPI-generated OpenAPI explorer is at http://localhost:3000/docs. The new
 | GET | /api/v1/experience/datasets/preview | experience:read |
 | GET | /api/v1/experience/datasets/export | experience:export |
 | GET | /api/v1/experience/usage | experience:read |
+| GET | /api/v1/experience/memories/{id}/history | experience:read |
+| POST | /api/v1/experience/memories/{id}/restore | experience:write |
+| GET | /api/v1/experience/snapshots | experience:read |
+| POST | /api/v1/experience/snapshots | experience:write |
+| POST | /api/v1/experience/snapshots/{id}/restore | experience:write |
 
 A memory stays in draft until explicitly verified. Only verified memories with training_opt_in=true are eligible for the JSONL export. The export does not initiate training or transmit data to a provider.
 
