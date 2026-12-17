@@ -111,14 +111,14 @@ def _when(when):
 
 
 def install_memory_history(router, *, identity, record_usage, check_agent,
-                           memory_model):
+                           memory_model, session_factory):
     """Install authenticated API routes onto the existing Experience router."""
 
     @router.get("/memories/{memory_id}/history")
     def get_memory_history(memory_id: str, request: Request,
                            limit: int = Query(default=50, ge=1, le=100)):
         sess = identity(request, "experience:read")
-        with SessionLocal() as db:
+        with session_factory() as db:
             current = db.query(memory_model).filter(
                 memory_model.id == memory_id,
                 memory_model.owner_id == sess["user_id"]).first()
@@ -141,7 +141,7 @@ def install_memory_history(router, *, identity, record_usage, check_agent,
         sess = identity(request, "experience:write")
         if body.confirm is not True:
             raise HTTPException(422, "Explicit restore confirmation required")
-        with SessionLocal() as db:
+        with session_factory() as db:
             memory = db.query(memory_model).filter(
                 memory_model.id == memory_id,
                 memory_model.owner_id == sess["user_id"]).first()
@@ -180,7 +180,7 @@ def install_memory_history(router, *, identity, record_usage, check_agent,
     @router.get("/snapshots")
     def list_memory_snapshots(request: Request):
         sess = identity(request, "experience:read")
-        with SessionLocal() as db:
+        with session_factory() as db:
             records = db.query(MemorySnapshot).filter(
                 MemorySnapshot.owner_id == sess["user_id"]).order_by(
                     MemorySnapshot.created_at.desc()).limit(100).all()
@@ -195,7 +195,7 @@ def install_memory_history(router, *, identity, record_usage, check_agent,
         sess = identity(request, "experience:write")
         if len(body.label.strip()) < 2:
             raise HTTPException(422, "Snapshot label cannot be blank")
-        with SessionLocal() as db:
+        with session_factory() as db:
             # Bound snapshot size so this endpoint cannot produce unbounded DB rows.
             rows = db.query(memory_model).filter(
                 memory_model.owner_id == sess["user_id"]).order_by(
@@ -217,7 +217,7 @@ def install_memory_history(router, *, identity, record_usage, check_agent,
         sess = identity(request, "experience:write")
         if body.confirm is not True:
             raise HTTPException(422, "Explicit restore confirmation required")
-        with SessionLocal() as db:
+        with session_factory() as db:
             snapshot = db.query(MemorySnapshot).filter(
                 MemorySnapshot.id == snapshot_id,
                 MemorySnapshot.owner_id == sess["user_id"]).first()
