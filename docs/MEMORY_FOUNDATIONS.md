@@ -49,6 +49,18 @@ Restore a saved snapshot:
       -H "Content-Type: application/json" \
       -d '{"confirm":true}'
 
+## Python client and Claude Code
+
+The existing provider-neutral CortexExperienceClient now includes:
+
+    cx = CortexExperienceClient()
+    versions = cx.memory_history("MEMORY_ID")
+    cx.create_snapshot("Before migration")
+    cx.list_snapshots()
+    cx.restore_memory("MEMORY_ID", 1, confirm=True)
+
+The existing Claude Code /cortex skill and MCP connector support memory history, named snapshots, and explicitly approved restores. Importantly, the MCP bridge cannot silently modify memory history: restore/create tools require user confirmation.
+
 ## Safety and limitations
 
 - Restoring changed memory creates a new revision, resets verification, and disables training export until the developer approves the restored content again.
