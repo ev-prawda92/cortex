@@ -31,6 +31,8 @@ from db import (Base, engine, SessionLocal, Agent, AgentVersion,
 # Importing phase2 registers its models on Base.metadata so create_missing_tables
 # below picks them up. Without this import the Phase 2 tables are never created.
 import phase2  # noqa: F401
+# Register Experience memory and revision/snapshot models before create_missing_tables.
+import experience_v1  # noqa: F401
 
 DRY_RUN = "--dry-run" in sys.argv
 
